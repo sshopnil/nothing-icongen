@@ -88,16 +88,8 @@
             </intent-filter>
         </receiver>
 
-        <!-- Protected system broadcasts can wake the legacy-target app without a resident service. -->
-        <receiver
-            android:name=".PackageChangeReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.PACKAGE_ADDED" />
-                <action android:name="android.intent.action.PACKAGE_REMOVED" />
-                <data android:scheme="package" />
-            </intent-filter>
-        </receiver>
+        <!-- Package monitoring on targetSdk 36 uses LauncherApps.Callback, dynamic receiver,
+             screen-wake reconciliation, and persisted 15-min JobScheduler (no legacy manifest receiver). -->
 
         <activity
             android:name=".OnboardingActivity"

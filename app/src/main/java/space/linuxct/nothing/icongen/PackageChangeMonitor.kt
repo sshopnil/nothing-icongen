@@ -28,6 +28,7 @@ object PackageChangeMonitor {
     private const val INSTALLED = "installed_fingerprint"
     private const val OBSERVED = "observed_packages"
     private var registeredContext: Context? = null
+    private var launcherCallback: LauncherApps.Callback? = null
     private var activationPosted = false
 
     @Synchronized
@@ -40,6 +41,38 @@ object PackageChangeMonitor {
                 addDataScheme("package")
             }
             app.registerReceiver(PackageChangeReceiver(), filter, Context.RECEIVER_EXPORTED)
+            // Official modern API for targetSdk 26+: real-time package callbacks across profiles.
+            val callback = object : LauncherApps.Callback() {
+                override fun onPackageRemoved(packageName: String, user: UserHandle) {
+                    if (excluded(app, packageName)) return
+                    packageRemoved(app, packageName)
+                }
+
+                override fun onPackageAdded(packageName: String, user: UserHandle) {
+                    if (excluded(app, packageName)) return
+                    packageAdded(app, packageName)
+                }
+
+                override fun onPackageChanged(packageName: String, user: UserHandle) {
+                    if (excluded(app, packageName)) return
+                    packageAdded(app, packageName)
+                }
+
+                override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
+                    reconcile(app)
+                }
+
+                override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
+                    reconcile(app)
+                }
+            }
+            try {
+                app.getSystemService(LauncherApps::class.java)
+                    ?.registerCallback(callback, Handler(Looper.getMainLooper()))
+                launcherCallback = callback
+            } catch (e: Exception) {
+                Log.w("PackageChangeMonitor", "Could not register LauncherApps.Callback", e)
+            }
             registeredContext = app
         }
         if (!OnboardingState.isComplete(app) || activationPosted) return

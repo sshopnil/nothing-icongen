@@ -91,8 +91,13 @@ class BackgroundMonitorService : Service() {
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_SECRET
             })
+            val initText = if (ThemeRefreshController.isEnabled(this)) {
+                "Monitoring theme and app changes"
+            } else {
+                "Monitoring installed apps for auto-updates"
+            }
             startForeground(NOTIFICATION_ID,
-                notification(R.drawable.ic_notification_monitor, "Monitoring the system theme"),
+                notification(R.drawable.ic_notification_monitor, initText),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             foregroundReady = true
         } catch (e: Exception) {
@@ -139,11 +144,20 @@ class BackgroundMonitorService : Service() {
         val changed = previousAccess != access || previousPack != installed
         previousAccess = access
         previousPack = installed
-        if (access && installed) {
-            if (changed || intent == null || intent.getBooleanExtra(EXTRA_REFRESH, false)) {
-                requestRefresh("start, permission recovery or sticky restart")
+        if (BuildCoordinator.automationEnabled(this)) {
+            val appCtx = applicationContext
+            worker.execute {
+                try { PackageChangeMonitor.reconcile(appCtx) }
+                catch (e: Exception) { Log.w(TAG, "Package reconcile failed", e) }
             }
-        } else recordReadiness()
+        }
+        if (ThemeRefreshController.isEnabled(this)) {
+            if (access && installed) {
+                if (changed || intent == null || intent.getBooleanExtra(EXTRA_REFRESH, false)) {
+                    requestRefresh("start, permission recovery or sticky restart")
+                }
+            } else recordReadiness()
+        }
         return START_STICKY
     }
 
@@ -178,8 +192,17 @@ class BackgroundMonitorService : Service() {
                         if (busy) requestRefresh("screen turned off during theme refresh") else armRefresh()
                     }
                     Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
-                        checkNightMode(resources.configuration)
-                        armRefresh()
+                        if (BuildCoordinator.automationEnabled(this@BackgroundMonitorService)) {
+                            val appCtx = applicationContext
+                            worker.execute {
+                                try { PackageChangeMonitor.reconcile(appCtx) }
+                                catch (e: Exception) { Log.w(TAG, "Wake package reconcile failed", e) }
+                            }
+                        }
+                        if (ThemeRefreshController.isEnabled(this@BackgroundMonitorService)) {
+                            checkNightMode(resources.configuration)
+                            armRefresh()
+                        }
                     }
                 }
             }
@@ -197,7 +220,7 @@ class BackgroundMonitorService : Service() {
     }
 
     private fun requestRefresh(reason: String) {
-        if (destroying || !isNeeded(this)) return
+        if (destroying || !ThemeRefreshController.isEnabled(this)) return
         if (!ThemeRefreshController.canWriteSettings(this) || !ThemeRefreshController.isPackInstalled(this)) {
             recordReadiness()
             return
